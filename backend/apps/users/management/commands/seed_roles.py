@@ -20,10 +20,6 @@ class Command(BaseCommand):
                 Role.RoleType.ADMIN,
                 "Platform administrator.",
             ),
-            (
-                Role.RoleType.SUPER_ADMIN,
-                "Full platform administrator.",
-            ),
         ]
 
         for role_name, description in roles:

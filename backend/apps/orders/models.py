@@ -116,6 +116,9 @@ class Order(models.Model):
     contact_phone = models.CharField(max_length=20, blank=True)
     payment_method = models.CharField(max_length=20, choices=PaymentMethod.choices, default=PaymentMethod.CASH)
     payment_status = models.CharField(max_length=20, choices=PaymentStatus.choices, default=PaymentStatus.PENDING)
+    gateway_order_id = models.CharField(max_length=100, blank=True, default="", db_index=True)
+    gateway_payment_id = models.CharField(max_length=100, blank=True, default="", db_index=True)
+    booking_details = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -12,6 +12,12 @@ from .views import (
     ProviderOrderActionView,
     ProviderOrderListView,
     AdminOrderListView,
+    PaymentInitializeView,
+    PaymentAvailabilityView,
+    PaymentVerifyView,
+    ProviderCatalogItemDetailView,
+    ProviderCatalogItemListCreateView,
+    RazorpayWebhookView,
 )
 
 urlpatterns = [
@@ -20,6 +26,12 @@ urlpatterns = [
     path("addresses/<int:pk>/", CustomerAddressDetailView.as_view(), name="address-detail"),
     path("catalog/", CatalogListView.as_view(), name="catalog-list"),
     path("catalog/<int:pk>/", CatalogDetailView.as_view(), name="catalog-detail"),
+    path("provider/catalog/", ProviderCatalogItemListCreateView.as_view(), name="provider-catalog-list-create"),
+    path("provider/catalog/<int:pk>/", ProviderCatalogItemDetailView.as_view(), name="provider-catalog-detail"),
+    path("payment/availability/", PaymentAvailabilityView.as_view(), name="payment-availability"),
+    path("payments/razorpay/webhook/", RazorpayWebhookView.as_view(), name="razorpay-webhook"),
+    path("<int:order_id>/payment/initialize/", PaymentInitializeView.as_view(), name="payment-initialize"),
+    path("<int:order_id>/payment/verify/", PaymentVerifyView.as_view(), name="payment-verify"),
     path("", CustomerOrderListCreateView.as_view(), name="order-list-create"),
     path("<int:order_id>/", CustomerOrderDetailView.as_view(), name="order-detail"),
     path("<int:order_id>/cancel/", CustomerCancelOrderView.as_view(), name="order-cancel"),

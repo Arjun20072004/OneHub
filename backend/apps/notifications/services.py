@@ -52,7 +52,7 @@ def create_notifications(
 
 def get_admin_users():
     return User.objects.filter(
-        user_roles__role__name__in=["admin", "super_admin"],
+        user_roles__role__name="admin",
         user_roles__role__is_active=True,
         is_active=True,
     ).distinct()

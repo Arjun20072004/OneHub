@@ -6,5 +6,8 @@ class HasCustomerRole(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
-            and request.user.user_roles.filter(role__name="customer").exists()
+            and request.user.user_roles.filter(
+                role__name="customer",
+                role__is_active=True,
+            ).exists()
         )

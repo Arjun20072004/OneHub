@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 
 from rest_framework import generics, permissions, serializers, status
@@ -7,6 +7,8 @@ from rest_framework.views import APIView
 
 from apps.authentication.permissions import IsAdmin
 from apps.providers.permissions import IsApprovedProvider
+from apps.search import build_search
+from apps.users.models import ProviderProfile
 
 from .models import (
     MenuCategory,
@@ -41,7 +43,13 @@ class RestaurantListView(generics.ListAPIView):
     def get_queryset(self):
         queryset = (
             Restaurant.objects
-            .filter(is_active=True)
+            .filter(
+                is_active=True,
+                provider__user__is_active=True,
+                provider__verification_status=(
+                    ProviderProfile.VerificationStatus.APPROVED
+                ),
+            )
             .select_related("provider")
         )
 
@@ -60,13 +68,22 @@ class RestaurantListView(generics.ListAPIView):
         )
 
         if search:
-            queryset = queryset.filter(
-                Q(name__icontains=search)
-                | Q(cuisine__icontains=search)
-                | Q(
-                    categories__items__name__icontains=search
-                )
-            ).distinct()
+            terms, matching, ranking = build_search(
+                search,
+                (
+                    ("name", 8),
+                    ("cuisine", 4),
+                    ("description", 2),
+                    ("categories__items__name", 6),
+                    ("categories__items__description", 1),
+                ),
+            )
+            if terms:
+                queryset = queryset.filter(matching).annotate(
+                    _search_rank=ranking
+                ).distinct().order_by("-_search_rank", "-rating", "name")
+            else:
+                queryset = queryset.none()
 
         if cuisine:
             queryset = queryset.filter(
@@ -78,10 +95,9 @@ class RestaurantListView(generics.ListAPIView):
                 vegetarian_available=True
             )
 
-        return queryset.order_by(
-            "-rating",
-            "name",
-        )
+        if not search:
+            queryset = queryset.order_by("-rating", "name")
+        return queryset
 
 
 class RestaurantDetailView(
@@ -89,10 +105,21 @@ class RestaurantDetailView(
 ):
     queryset = (
         Restaurant.objects
-        .filter(is_active=True)
+        .filter(
+            is_active=True,
+            provider__user__is_active=True,
+            provider__verification_status=(
+                ProviderProfile.VerificationStatus.APPROVED
+            ),
+        )
         .prefetch_related(
-            "categories__items__variants",
-            "categories__items__addons",
+            "categories",
+            Prefetch(
+                "categories__items",
+                queryset=MenuItem.objects.filter(
+                    is_available=True,
+                ).prefetch_related("variants", "addons"),
+            ),
         )
     )
 
@@ -118,6 +145,12 @@ class RestaurantMenuView(
                     "restaurant_id"
                 ],
                 is_available=True,
+                category__restaurant__is_active=True,
+                category__restaurant__is_open=True,
+                category__restaurant__provider__user__is_active=True,
+                category__restaurant__provider__verification_status=(
+                    ProviderProfile.VerificationStatus.APPROVED
+                ),
             )
             .select_related("category")
             .prefetch_related(

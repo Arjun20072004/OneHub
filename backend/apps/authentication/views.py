@@ -1,17 +1,23 @@
 from datetime import timedelta
 import hashlib
+import logging
 import secrets
+import smtplib
 
 from django.conf import settings
+from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, send_mail
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
@@ -24,6 +30,8 @@ from .serializers import (
     ResendRegistrationOTPSerializer,
     VerifyRegistrationOTPSerializer,
     ChangePasswordSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
     UserSerializer,
     UserProfileUpdateSerializer,
 )
@@ -37,6 +45,7 @@ from apps.users.models import (
 
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 
 def hash_otp(otp):
@@ -374,7 +383,7 @@ class RegisterView(APIView):
                 email=email,
                 otp=otp,
             )
-        except Exception:
+        except (OSError, smtplib.SMTPException):
             otp_record.delete()
 
             return Response(
@@ -843,5 +852,72 @@ class ChangePasswordView(APIView):
                     "Password changed successfully."
                 )
             },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordResetRequestView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset"
+
+    def post(self, request):
+        serializer = PasswordResetRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"]
+        user = User.objects.filter(
+            email__iexact=email,
+            is_active=True,
+        ).first()
+
+        if user:
+            uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
+            token = default_token_generator.make_token(user)
+            frontend_url = settings.FRONTEND_URL or "http://localhost:5173"
+            reset_url = (
+                f"{frontend_url}/reset-password"
+                f"?uidb64={uidb64}&token={token}"
+            )
+            try:
+                send_mail(
+                    subject="Reset your OneHub password",
+                    message=(
+                        "Use the following link to reset your OneHub password. "
+                        f"The link expires in {settings.PASSWORD_RESET_TIMEOUT // 3600} hours:\n\n"
+                        f"{reset_url}\n"
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[user.email],
+                    fail_silently=False,
+                )
+            except (OSError, smtplib.SMTPException):
+                logger.exception("Unable to send password reset email.")
+                return Response(
+                    {"detail": "Password reset email could not be sent. Please try again later."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+
+        return Response(
+            {
+                "detail": (
+                    "If an active account exists for that email, "
+                    "password reset instructions have been sent."
+                )
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PasswordResetConfirmView(APIView):
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password_reset_confirm"
+
+    def post(self, request):
+        serializer = PasswordResetConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {"detail": "Your password has been reset. You can now sign in."},
             status=status.HTTP_200_OK,
         )

@@ -8,14 +8,13 @@ class HasRole(BasePermission):
         if not request.user or not request.user.is_authenticated:
             return False
 
-        user_roles = set(
-            request.user.user_roles.values_list(
-                "role__name",
-                flat=True,
-            )
+        active_roles = set(
+            request.user.user_roles
+            .filter(role__is_active=True)
+            .values_list("role__name", flat=True)
         )
 
-        return bool(user_roles & self.required_roles)
+        return bool(active_roles & self.required_roles)
 
 
 class IsAdmin(HasRole):
