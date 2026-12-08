@@ -3,6 +3,7 @@ import {
   Bell,
   ClipboardList,
   LayoutDashboard,
+  PackageOpen,
   Store,
   UserCircle,
 } from "lucide-react";
@@ -15,6 +16,7 @@ const links = [
   ["/provider", "Dashboard", LayoutDashboard],
   ["/provider/orders", "Orders", ClipboardList],
   ["/provider/restaurant", "Restaurant", Store],
+  ["/provider/catalog", "Catalog", PackageOpen],
   ["/provider/analytics", "Analytics", BarChart3],
   ["/provider/notifications", "Notifications", Bell],
   ["/provider/profile", "Profile", UserCircle],

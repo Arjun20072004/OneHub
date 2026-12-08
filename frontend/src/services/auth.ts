@@ -107,3 +107,16 @@ export async function updateCurrentUser(
 
   return response.data;
 }
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await api.post("/auth/password-reset/", { email });
+}
+
+export async function confirmPasswordReset(input: {
+  uidb64: string;
+  token: string;
+  new_password: string;
+  new_password_confirm: string;
+}): Promise<void> {
+  await api.post("/auth/password-reset/confirm/", input);
+}

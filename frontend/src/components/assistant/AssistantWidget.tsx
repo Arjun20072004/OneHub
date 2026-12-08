@@ -32,6 +32,12 @@ import {
 import type {
   ShoppingProduct,
 } from "../../services/shopping";
+import {
+  getCatalogItems,
+} from "../../services/orders";
+import type {
+  CatalogItem,
+} from "../../services/orders";
 
 import { useNavigate } from "react-router-dom";
 
@@ -47,7 +53,7 @@ type AssistantAction = {
 };
 
 type AssistantMessage = {
-  id: number;
+  id: string;
   from: "assistant" | "user";
   text: string;
 
@@ -60,6 +66,8 @@ type AssistantMessage = {
 
   shoppingProducts?: ShoppingProduct[];
 
+  catalogResults?: CatalogItem[];
+
   action?: AssistantAction;
 
   intent?:
@@ -71,6 +79,10 @@ type AssistantMessage = {
     | "general"
     | "unknown";
 };
+
+function createMessageId(): string {
+  return crypto.randomUUID();
+}
 
 const starterSuggestions = [
   "I want chicken dum biryani",
@@ -152,17 +164,31 @@ function isShoppingQuestion(question: string): boolean {
 }
 
 function getShoppingSearchText(question: string): string {
+  const fillerWords = new Set([
+    "a", "an", "and", "can", "find", "for", "get", "help", "i",
+    "looking", "me", "need", "near", "please", "show", "the", "to",
+    "want", "with", "you",
+  ]);
   return question
     .toLowerCase()
-    .replace(/^i want\s+/i, "")
-    .replace(/^i need\s+/i, "")
-    .replace(/^i am looking for\s+/i, "")
-    .replace(/^i'm looking for\s+/i, "")
-    .replace(/^find\s+/i, "")
-    .replace(/^show\s+me\s+/i, "")
-    .replace(/^get\s+me\s+/i, "")
-    .replace(/^buy\s+/i, "")
-    .trim();
+    .replace(/[^\w\s]/g, " ")
+    .split(/\s+/)
+    .filter((word) => word && !fillerWords.has(word))
+    .join(" ");
+}
+
+function getCatalogDestination(item: CatalogItem): string {
+  const search = encodeURIComponent(item.name);
+  if (item.item_type === "product") {
+    return `/customer/shopping?search=${search}`;
+  }
+  return "/customer/checkout";
+}
+
+function isAppointmentListing(item: CatalogItem): boolean {
+  return /doctor|health|medical|clinic|hospital|appointment|cardio|skin|dental/i.test(
+    `${item.name} ${item.category} ${item.description}`,
+  );
 }
 
 export default function AssistantWidget() {
@@ -180,11 +206,9 @@ export default function AssistantWidget() {
   const [messages, setMessages] =
     useState<AssistantMessage[]>([
       {
-        id: 1,
+        id: "welcome",
         from: "assistant",
-        text: `Hi ${
-          user?.first_name || "there"
-        }. I’m your OneHub Guide. Tell me what you need and I’ll help you find it.`,
+        text: "Hi there. I’m your OneHub Guide. Tell me what you need and I’ll help you find it.",
         intent: "general",
       },
     ]);
@@ -194,23 +218,6 @@ export default function AssistantWidget() {
       behavior: "smooth",
     });
   }, [messages, busy]);
-
-  useEffect(() => {
-    if (!user?.first_name) return;
-
-    setMessages((current) => {
-      if (current.length !== 1) {
-        return current;
-      }
-
-      return [
-        {
-          ...current[0],
-          text: `Hi ${user.first_name}. I’m your OneHub Guide. Tell me what you need and I’ll help you find it.`,
-        },
-      ];
-    });
-  }, [user?.first_name]);
 
   const answer = async (
     question: string,
@@ -230,7 +237,7 @@ export default function AssistantWidget() {
       normalized === "help"
     ) {
       return {
-        id: Date.now(),
+        id: createMessageId(),
         from: "assistant",
         text:
           "I can help you with Food & Dining, travel, doctors, mechanics, shopping, bookings, orders, and other OneHub services. Just tell me what you need in normal language.",
@@ -252,19 +259,32 @@ export default function AssistantWidget() {
     ) {
       const searchText = getShoppingSearchText(question);
 
-      const products =
-        searchShoppingProducts(searchText);
-
-      if (products.length === 0) {
+      let products: ShoppingProduct[];
+      try {
+        products = await searchShoppingProducts(searchText);
+      } catch {
         return {
-          id: Date.now(),
+          id: createMessageId(),
           from: "assistant",
-          text:
-            "I couldn't find a matching product in OneHub Shopping. Try asking for a phone, smartwatch, shirt, air fryer, earbuds, or backpack.",
+          text: "Shopping listings could not be loaded. Please try again.",
           intent: "shopping",
           action: {
             label: "Open Shopping",
-            path: "/shopping",
+            path: `/customer/shopping?search=${encodeURIComponent(searchText)}`,
+          },
+        };
+      }
+
+      if (products.length === 0) {
+        return {
+          id: createMessageId(),
+          from: "assistant",
+          text:
+            "I couldn't find an exact listing. I can still search related products by category.",
+          intent: "shopping",
+          action: {
+            label: "Open Shopping",
+            path: `/customer/shopping?search=${encodeURIComponent(searchText)}`,
           },
         };
       }
@@ -272,7 +292,7 @@ export default function AssistantWidget() {
       const firstProduct = products[0];
 
       return {
-        id: Date.now(),
+        id: createMessageId(),
         from: "assistant",
         text:
           products.length === 1
@@ -288,10 +308,23 @@ export default function AssistantWidget() {
      */
     if (intent === "travel_search") {
       const travel = getTravelDetails(question);
+      const travelListings = await getCatalogItems(
+        "booking",
+        getShoppingSearchText(question),
+      );
+      if (travelListings.length > 0) {
+        return {
+          id: createMessageId(),
+          from: "assistant",
+          text: `I found ${travelListings.length} matching travel or booking listings from OneHub providers.`,
+          catalogResults: travelListings.slice(0, 5),
+          intent: "travel",
+        };
+      }
 
       if (travel.flight) {
         return {
-          id: Date.now(),
+          id: createMessageId(),
           from: "assistant",
           text:
             "I understand that you want to search for a flight. I’ll need the departure city, destination, travel date, and number of passengers to search accurately.",
@@ -305,7 +338,7 @@ export default function AssistantWidget() {
 
       if (travel.hotel) {
         return {
-          id: Date.now(),
+          id: createMessageId(),
           from: "assistant",
           text:
             "I understand that you’re looking for accommodation. Tell me the city, check-in date, check-out date, and number of guests.",
@@ -319,7 +352,7 @@ export default function AssistantWidget() {
 
       if (travel.train) {
         return {
-          id: Date.now(),
+          id: createMessageId(),
           from: "assistant",
           text:
             "I can help you search for trains. Tell me the departure city, destination, travel date, and passengers.",
@@ -333,7 +366,7 @@ export default function AssistantWidget() {
 
       if (travel.bus) {
         return {
-          id: Date.now(),
+          id: createMessageId(),
           from: "assistant",
           text:
             "I can help you search for buses. Tell me the departure city, destination, travel date, and passengers.",
@@ -346,7 +379,7 @@ export default function AssistantWidget() {
       }
 
       return {
-        id: Date.now(),
+        id: createMessageId(),
         from: "assistant",
         text:
           "I can help with flights, hotels, trains, buses, and travel planning. Tell me what you want to book.",
@@ -362,12 +395,31 @@ export default function AssistantWidget() {
      * DOCTOR CARE
      */
     if (intent === "doctor_search") {
+      const searchText =
+        understanding.specialty ?? getShoppingSearchText(question);
+      let healthListings = await getCatalogItems("service", searchText);
+      if (healthListings.length === 0 && understanding.specialty) {
+        healthListings = await getCatalogItems(
+          "service",
+          understanding.specialty.split(" ")[0],
+        );
+      }
+      if (healthListings.length > 0) {
+        return {
+          id: createMessageId(),
+          from: "assistant",
+          text: `I found ${healthListings.length} matching healthcare listings from approved OneHub providers.`,
+          catalogResults: healthListings.slice(0, 5),
+          intent: "doctor",
+        };
+      }
+
       if (understanding.specialty) {
         const specialty =
           understanding.specialty;
 
         return {
-          id: Date.now(),
+          id: createMessageId(),
           from: "assistant",
           text:
             `For your request, the appropriate specialist is a ${specialty}. ` +
@@ -381,7 +433,7 @@ export default function AssistantWidget() {
       }
 
       return {
-        id: Date.now(),
+        id: createMessageId(),
         from: "assistant",
         text:
           "I can help you find the right medical specialist. Tell me what health problem or type of doctor you are looking for.",
@@ -397,8 +449,22 @@ export default function AssistantWidget() {
      * MECHANIC / ROADSIDE
      */
     if (intent === "mechanic_search") {
+      const roadsideListings = await getCatalogItems(
+        "service",
+        getShoppingSearchText(question),
+      );
+      if (roadsideListings.length > 0) {
+        return {
+          id: createMessageId(),
+          from: "assistant",
+          text: `I found ${roadsideListings.length} matching roadside or repair listings from OneHub providers.`,
+          catalogResults: roadsideListings.slice(0, 5),
+          intent: "mechanic",
+        };
+      }
+
       return {
-        id: Date.now(),
+        id: createMessageId(),
         from: "assistant",
         text:
           "I can help with mechanics, fuel delivery, tyre problems, battery assistance, towing, and roadside support. I’m opening On The Move.",
@@ -408,6 +474,22 @@ export default function AssistantWidget() {
           path: "/mechanic",
         },
       };
+    }
+
+    if (intent === "unknown") {
+      const catalogResults = await getCatalogItems(
+        undefined,
+        getShoppingSearchText(question),
+      );
+      if (catalogResults.length > 0) {
+        return {
+          id: createMessageId(),
+          from: "assistant",
+          text: `I searched OneHub listings and found ${catalogResults.length} possible matches.`,
+          catalogResults: catalogResults.slice(0, 5),
+          intent: "general",
+        };
+      }
     }
 
     /*
@@ -420,7 +502,7 @@ export default function AssistantWidget() {
 
     if (restaurants.length === 0) {
       return {
-        id: Date.now(),
+        id: createMessageId(),
         from: "assistant",
         text:
           "I couldn’t find a close match. Try asking for a dish, cuisine, restaurant, or service.",
@@ -433,12 +515,8 @@ export default function AssistantWidget() {
       item: MenuItem;
     }> = [];
 
-    const searchText = normalized
-      .replace(/^i want\s+/i, "")
-      .replace(/^i need\s+/i, "")
-      .replace(/^find\s+/i, "")
-      .replace(/^show\s+me\s+/i, "")
-      .trim();
+    const searchText = getShoppingSearchText(question);
+    const searchTerms = searchText.split(/\s+/).filter(Boolean);
 
     for (const restaurant of restaurants.slice(0, 4)) {
       try {
@@ -447,22 +525,25 @@ export default function AssistantWidget() {
 
         const item = detail.categories
           .flatMap((category) => category.items)
-          .find((candidate) => {
-            const candidateText =
-              `${candidate.name} ${
-                candidate.description || ""
-              }`.toLowerCase();
-
-            return (
-              candidateText.includes(searchText) ||
-              searchText
-                .split(/\s+/)
-                .filter(Boolean)
-                .some((word) =>
-                  candidateText.includes(word),
-                )
-            );
-          });
+          .map((candidate) => {
+            const name = candidate.name.toLowerCase();
+            const description = (candidate.description || "").toLowerCase();
+            const matchedNameTerms = searchTerms.filter((term) =>
+              name.includes(term),
+            ).length;
+            const matchedDescriptionTerms = searchTerms.filter((term) =>
+              description.includes(term),
+            ).length;
+            return {
+              candidate,
+              score:
+                (searchText && name.includes(searchText) ? 100 : 0) +
+                matchedNameTerms * 10 +
+                matchedDescriptionTerms,
+            };
+          })
+          .filter((match) => match.score > 0)
+          .sort((left, right) => right.score - left.score)[0]?.candidate;
 
         if (item) {
           menuMatches.push({
@@ -489,7 +570,7 @@ export default function AssistantWidget() {
       : "";
 
     return {
-      id: Date.now(),
+      id: createMessageId(),
       from: "assistant",
       text:
         `I found some good options. ${bestRestaurant.name} has a ${bestRestaurant.rating} rating and approximately ${bestRestaurant.delivery_minutes} minutes delivery.${dishText}`,
@@ -516,7 +597,7 @@ export default function AssistantWidget() {
     setInput("");
 
     const userMessage: AssistantMessage = {
-      id: Date.now(),
+      id: createMessageId(),
       from: "user",
       text: question,
     };
@@ -536,7 +617,7 @@ export default function AssistantWidget() {
         ...current,
         {
           ...result,
-          id: Date.now() + 1,
+          id: createMessageId(),
         },
       ]);
     } catch (error) {
@@ -548,7 +629,7 @@ export default function AssistantWidget() {
       setMessages((current) => [
         ...current,
         {
-          id: Date.now() + 1,
+          id: createMessageId(),
           from: "assistant",
           text:
             "I’m having trouble reaching OneHub right now. Please try again in a moment.",
@@ -573,6 +654,15 @@ export default function AssistantWidget() {
       </button>
     );
   }
+
+  const displayMessages = messages.map((message, index) =>
+    index === 0 && user?.first_name
+      ? {
+          ...message,
+          text: `Hi ${user.first_name}. I’m your OneHub Guide. Tell me what you need and I’ll help you find it.`,
+        }
+      : message,
+  );
 
   return (
     <aside
@@ -617,7 +707,7 @@ export default function AssistantWidget() {
       </header>
 
       <div className="assistant-messages">
-        {messages.map((message) => (
+        {displayMessages.map((message) => (
           <div
             className={
               message.from === "user"
@@ -651,7 +741,9 @@ export default function AssistantWidget() {
                       className="assistant-shopping-card"
                       key={product.id}
                       onClick={() =>
-                        navigate("/shopping")
+                        navigate(
+                          `/customer/shopping?search=${encodeURIComponent(product.name)}`,
+                        )
                       }
                     >
                       <span className="assistant-shopping-card__icon">
@@ -664,7 +756,7 @@ export default function AssistantWidget() {
                         </strong>
 
                         <small>
-                          {product.category}
+                          {product.category} · {product.provider_name}
                         </small>
 
                         <b>
@@ -680,6 +772,36 @@ export default function AssistantWidget() {
                 )}
               </div>
             )}
+
+                {message.catalogResults && (
+                  <div className="assistant-suggestions">
+                    {message.catalogResults.slice(0, 5).map((item) => (
+                      <button
+                        type="button"
+                        key={`${item.item_type}-${item.id}`}
+                        onClick={() => {
+                          if (item.item_type === "product") {
+                            navigate(getCatalogDestination(item));
+                            return;
+                          }
+                          navigate("/customer/checkout", {
+                            state: {
+                              items: [{ item, quantity: 1 }],
+                              booking:
+                                item.item_type === "booking" ||
+                                isAppointmentListing(item),
+                            },
+                          });
+                        }}
+                      >
+                        <strong>{item.name}</strong>
+                        <small>
+                          {item.provider_name || item.category} · ₹{item.price}
+                        </small>
+                      </button>
+                    ))}
+                  </div>
+                )}
 
             {message.menu?.map(
               ({ restaurant, item }) => (

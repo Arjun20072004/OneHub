@@ -399,6 +399,12 @@ NO_REPLY_EMAIL = os.getenv(
     "no-reply@onehub.com",
 )
 
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT", "10"))
+
 
 # ============================================================
 # DEFAULT PRIMARY KEY

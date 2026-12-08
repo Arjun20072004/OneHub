@@ -7,6 +7,7 @@ import RoleRoute from "./routes/RoleRoute";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
+import ResetPasswordPage from "./pages/ResetPasswordPage";
 import UnauthorizedPage from "./pages/UnauthorizedPage";
 
 import CustomerLayout from "./layouts/CustomerLayout";
@@ -25,12 +26,14 @@ import TravelPage from "./pages/TravelPage";
 import RestaurantMenuPage from "./pages/RestaurantMenuPage";
 import FoodCheckoutPage from "./pages/FoodCheckoutPage";
 import FoodPaymentPage from "./pages/FoodPaymentPage";
+import GenericCheckoutPage from "./pages/GenericCheckoutPage";
 import NotificationsPage from "./pages/NotificationsPage";
 
 import ProviderDashboardPage from "./pages/ProviderDashboardPage";
 import ProviderStatusPage from "./pages/ProviderStatusPage";
 import ProviderOrdersPage from "./pages/ProviderOrdersPage";
 import ProviderRestaurantPage from "./pages/ProviderRestaurantPage";
+import ProviderCatalogPage from "./pages/ProviderCatalogPage";
 import ProviderAnalyticsPage from "./pages/ProviderAnalyticsPage";
 import ProviderProfilePage from "./pages/ProviderProfilePage";
 
@@ -55,6 +58,11 @@ export default function App() {
         <Route
           path="/forgot-password"
           element={<ForgotPasswordPage />}
+        />
+
+        <Route
+          path="/reset-password"
+          element={<ResetPasswordPage />}
         />
 
         <Route
@@ -93,6 +101,16 @@ export default function App() {
               <Route
                 path="/customer/bookings"
                 element={<BookingsPage />}
+              />
+
+              <Route
+                path="/customer/checkout"
+                element={<GenericCheckoutPage />}
+              />
+
+              <Route
+                path="/customer/payment"
+                element={<FoodPaymentPage />}
               />
 
               <Route
@@ -283,6 +301,11 @@ export default function App() {
               <Route
                 path="/provider/restaurant"
                 element={<ProviderRestaurantPage />}
+              />
+
+              <Route
+                path="/provider/catalog"
+                element={<ProviderCatalogPage />}
               />
 
               <Route

@@ -25,6 +25,8 @@ type OrderFilter =
   | "ready"
   | "out_for_delivery"
   | "delivered"
+  | "in_progress"
+  | "completed"
   | "rejected"
   | "cancelled";
 
@@ -58,7 +60,39 @@ export default function ProviderOrdersPage() {
   }
 
   useEffect(() => {
-    void loadOrders();
+    let active = true;
+    let timer: number | undefined;
+
+    async function refreshOrders() {
+      try {
+        const data = await getProviderOrders();
+        if (active) {
+          setOrders((current) => {
+            const unchanged =
+              current.length === data.length &&
+              current.every((order, index) =>
+                order.id === data[index]?.id &&
+                order.updated_at === data[index]?.updated_at,
+              );
+            return unchanged ? current : data;
+          });
+          setError("");
+        }
+      } catch {
+        if (active) setError("Unable to refresh provider orders.");
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = window.setTimeout(() => void refreshOrders(), 5000);
+        }
+      }
+    }
+
+    void refreshOrders();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   async function act(
@@ -148,6 +182,12 @@ export default function ProviderOrdersPage() {
       delivered: orders.filter(
         (order) => order.status === "delivered",
       ).length,
+      in_progress: orders.filter(
+        (order) => order.status === "in_progress",
+      ).length,
+      completed: orders.filter(
+        (order) => order.status === "completed",
+      ).length,
       rejected: orders.filter(
         (order) => order.status === "rejected",
       ).length,
@@ -171,6 +211,7 @@ export default function ProviderOrdersPage() {
       case "confirmed":
       case "processing":
       case "ready":
+      case "in_progress":
         return "provider-status provider-status--active";
 
       case "out_for_delivery":
@@ -234,12 +275,25 @@ export default function ProviderOrdersPage() {
           }
         >
           <PackageCheck size={16} />
-          Start preparing
+          {order.order_type === "service" || order.order_type === "booking"
+            ? "Start request"
+            : "Start preparing"}
         </button>
       );
     }
 
     if (order.status === "processing") {
+      if (order.order_type === "service" || order.order_type === "booking") {
+        return (
+          <button
+            className="primary-button"
+            onClick={() => void act(order.id, "status", "in_progress")}
+          >
+            <PackageCheck size={16} />
+            Start service
+          </button>
+        );
+      }
       return (
         <button
           className="primary-button"
@@ -293,6 +347,18 @@ export default function ProviderOrdersPage() {
       );
     }
 
+    if (order.status === "in_progress") {
+      return (
+        <button
+          className="primary-button"
+          onClick={() => void act(order.id, "status", "completed")}
+        >
+          <Check size={16} />
+          Complete request
+        </button>
+      );
+    }
+
     return (
       <span className="provider-order-complete">
         No action required
@@ -339,7 +405,7 @@ export default function ProviderOrdersPage() {
 
           <p>
             Manage incoming orders, update statuses and
-            keep customers informed.
+            keep customers informed. New orders and status changes refresh automatically.
           </p>
         </div>
 
@@ -492,6 +558,32 @@ export default function ProviderOrdersPage() {
         <button
           type="button"
           className={
+            filter === "in_progress"
+              ? "provider-filter provider-filter--active"
+              : "provider-filter"
+          }
+          onClick={() => setFilter("in_progress")}
+        >
+          In progress
+          <span>{counts.in_progress}</span>
+        </button>
+
+        <button
+          type="button"
+          className={
+            filter === "completed"
+              ? "provider-filter provider-filter--active"
+              : "provider-filter"
+          }
+          onClick={() => setFilter("completed")}
+        >
+          Completed
+          <span>{counts.completed}</span>
+        </button>
+
+        <button
+          type="button"
+          className={
             filter === "rejected"
               ? "provider-filter provider-filter--active"
               : "provider-filter"
@@ -533,10 +625,7 @@ export default function ProviderOrdersPage() {
       ) : (
         <div className="provider-orders">
           {filteredOrders.map((order) => (
-            <article
-              className="travel-panel provider-order"
-              key={order.id}
-            >
+            <article className="travel-panel provider-order" key={order.id}>
               <div className="provider-order-main">
                 <div>
                   <span className="eyebrow">
@@ -559,6 +648,10 @@ export default function ProviderOrdersPage() {
               </div>
 
               <div className="provider-order-details">
+                <div>
+                  <span>Customer</span>
+                  <strong>{order.customer_name}</strong>
+                </div>
                 <div>
                   <span>Delivery / Service</span>
 
@@ -584,6 +677,33 @@ export default function ProviderOrdersPage() {
                   </strong>
                 </div>
               </div>
+
+              <div className="provider-order-lines">
+                {order.items.map((item) => (
+                  <div className="provider-order-line" key={item.id}>
+                    <span>
+                      <strong>{item.item_name} × {item.quantity}</strong>
+                      {item.variant_snapshot.name && (
+                        <small>Size: {item.variant_snapshot.name}</small>
+                      )}
+                      {item.addons_snapshot.map((addon) => (
+                        <small key={addon.name}>Extra: {addon.name}</small>
+                      ))}
+                    </span>
+                    <span>₹{item.subtotal}</span>
+                  </div>
+                ))}
+              </div>
+              {typeof order.booking_details?.date === "string" && (
+                <p>Requested date: {order.booking_details.date}</p>
+              )}
+              {typeof order.booking_details?.return_date === "string" &&
+                order.booking_details.return_date && (
+                  <p>Requested return date: {order.booking_details.return_date}</p>
+                )}
+              {typeof order.booking_details?.notes === "string" && (
+                <p>Customer request: {order.booking_details.notes}</p>
+              )}
 
               <div className="provider-actions">
                 {renderActions(order)}

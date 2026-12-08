@@ -1,14 +1,16 @@
 from datetime import timedelta
 import hashlib
 import logging
+import os
 import secrets
 import smtplib
 
+import requests
 from django.conf import settings
-from django.contrib.auth.tokens import default_token_generator
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
-from django.core.mail import EmailMultiAlternatives, send_mail
+from django.contrib.auth.tokens import default_token_generator
+from django.core.mail import EmailMultiAlternatives
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -21,21 +23,6 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from .admin_serializers import AdminUserSerializer
-from .models import EmailVerificationOTP
-from .permissions import IsAdmin
-from .serializers import (
-    OneHubTokenObtainPairSerializer,
-    RegisterSerializer,
-    ResendRegistrationOTPSerializer,
-    VerifyRegistrationOTPSerializer,
-    ChangePasswordSerializer,
-    PasswordResetConfirmSerializer,
-    PasswordResetRequestSerializer,
-    UserSerializer,
-    UserProfileUpdateSerializer,
-)
-
 from apps.users.models import (
     CustomerProfile,
     ProviderProfile,
@@ -43,15 +30,133 @@ from apps.users.models import (
     UserRole,
 )
 
+from .admin_serializers import AdminUserSerializer
+from .models import EmailVerificationOTP
+from .permissions import IsAdmin
+from .serializers import (
+    ChangePasswordSerializer,
+    OneHubTokenObtainPairSerializer,
+    PasswordResetConfirmSerializer,
+    PasswordResetRequestSerializer,
+    RegisterSerializer,
+    ResendRegistrationOTPSerializer,
+    UserProfileUpdateSerializer,
+    UserSerializer,
+    VerifyRegistrationOTPSerializer,
+)
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
+
+
+class EmailDeliveryError(Exception):
+    """Raised when transactional email delivery fails or is misconfigured."""
 
 
 def hash_otp(otp):
     return hashlib.sha256(
         otp.encode("utf-8")
     ).hexdigest()
+
+
+def _send_email(
+    *,
+    to_email,
+    subject,
+    text_content,
+    html_content=None,
+    reply_to=None,
+):
+    """
+    Send transactional emails over HTTPS (Brevo API) when BREVO_API_KEY is set.
+    Falls back to Django's configured EMAIL_BACKEND only in DEBUG mode or when
+    using console/locmem backends so production workers never stall on blocked SMTP ports.
+    """
+    api_key = (
+        getattr(settings, "BREVO_API_KEY", None)
+        or os.environ.get("BREVO_API_KEY")
+    )
+    from_email = (
+        getattr(settings, "DEFAULT_FROM_EMAIL", None)
+        or os.environ.get("DEFAULT_FROM_EMAIL")
+    )
+
+    if api_key:
+        if not from_email:
+            raise EmailDeliveryError(
+                "DEFAULT_FROM_EMAIL is not configured."
+            )
+
+        payload = {
+            "sender": {
+                "name": "OneHub",
+                "email": from_email,
+            },
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "textContent": text_content,
+        }
+
+        if html_content:
+            payload["htmlContent"] = html_content
+
+        if reply_to:
+            payload["replyTo"] = {"email": reply_to}
+
+        try:
+            response = requests.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "accept": "application/json",
+                    "api-key": api_key,
+                    "content-type": "application/json",
+                },
+                json=payload,
+                timeout=10,
+            )
+            response.raise_for_status()
+            return
+        except requests.RequestException as exc:
+            logger.exception(
+                "Brevo API email delivery failed for %s",
+                to_email,
+            )
+            raise EmailDeliveryError(
+                "Failed to send email via Brevo API."
+            ) from exc
+
+    email_backend = getattr(settings, "EMAIL_BACKEND", "")
+    is_local_or_console = (
+        getattr(settings, "DEBUG", False)
+        or email_backend.endswith("console.EmailBackend")
+        or email_backend.endswith("locmem.EmailBackend")
+    )
+
+    if not is_local_or_console:
+        logger.error(
+            "BREVO_API_KEY is missing in production; refusing SMTP fallback to prevent worker timeout."
+        )
+        raise EmailDeliveryError(
+            "BREVO_API_KEY is not configured."
+        )
+
+    email_message = EmailMultiAlternatives(
+        subject=subject,
+        body=text_content,
+        from_email=from_email,
+        to=[to_email],
+        reply_to=[reply_to] if reply_to else None,
+    )
+
+    if html_content:
+        email_message.attach_alternative(
+            html_content,
+            "text/html",
+        )
+
+    email_message.send(
+        fail_silently=False,
+    )
 
 
 def send_registration_otp_email(email, otp):
@@ -155,21 +260,12 @@ No-reply email — please do not reply.
 </html>
 """
 
-    email_message = EmailMultiAlternatives(
+    _send_email(
+        to_email=email,
         subject=subject,
-        body=text_content,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[email],
-        reply_to=[settings.NO_REPLY_EMAIL],
-    )
-
-    email_message.attach_alternative(
-        html_content,
-        "text/html",
-    )
-
-    email_message.send(
-        fail_silently=False,
+        text_content=text_content,
+        html_content=html_content,
+        reply_to=getattr(settings, "NO_REPLY_EMAIL", None),
     )
 
 
@@ -277,21 +373,12 @@ No-reply email — please do not reply.
 </html>
 """
 
-    email_message = EmailMultiAlternatives(
+    _send_email(
+        to_email=email,
         subject=subject,
-        body=text_content,
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[email],
-        reply_to=[settings.NO_REPLY_EMAIL],
-    )
-
-    email_message.attach_alternative(
-        html_content,
-        "text/html",
-    )
-
-    email_message.send(
-        fail_silently=False,
+        text_content=text_content,
+        html_content=html_content,
+        reply_to=getattr(settings, "NO_REPLY_EMAIL", None),
     )
 
 
@@ -383,7 +470,12 @@ class RegisterView(APIView):
                 email=email,
                 otp=otp,
             )
-        except (OSError, smtplib.SMTPException):
+        except (
+            EmailDeliveryError,
+            requests.RequestException,
+            OSError,
+            smtplib.SMTPException,
+        ):
             otp_record.delete()
 
             return Response(
@@ -616,7 +708,10 @@ class VerifyRegistrationOTPView(APIView):
                 first_name=user.first_name,
             )
         except Exception:
-            pass
+            logger.exception(
+                "Unable to send registration success email to %s",
+                user.email,
+            )
 
         return Response(
             {
@@ -879,18 +974,22 @@ class PasswordResetRequestView(APIView):
                 f"?uidb64={uidb64}&token={token}"
             )
             try:
-                send_mail(
+                _send_email(
+                    to_email=user.email,
                     subject="Reset your OneHub password",
-                    message=(
+                    text_content=(
                         "Use the following link to reset your OneHub password. "
                         f"The link expires in {settings.PASSWORD_RESET_TIMEOUT // 3600} hours:\n\n"
                         f"{reset_url}\n"
                     ),
-                    from_email=settings.DEFAULT_FROM_EMAIL,
-                    recipient_list=[user.email],
-                    fail_silently=False,
+                    reply_to=getattr(settings, "NO_REPLY_EMAIL", None),
                 )
-            except (OSError, smtplib.SMTPException):
+            except (
+                EmailDeliveryError,
+                requests.RequestException,
+                OSError,
+                smtplib.SMTPException,
+            ):
                 logger.exception("Unable to send password reset email.")
                 return Response(
                     {"detail": "Password reset email could not be sent. Please try again later."},
